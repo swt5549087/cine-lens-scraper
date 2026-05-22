@@ -197,14 +197,22 @@ class BHScraper:
     def run(self) -> list[str]:
         # Try headless first (should work if profile has Cloudflare cookies)
         result = asyncio.run(self._scrape_all_async(headless=True))
-        if result:
+        if result and len(result) >= 3:
             return result
 
-        # Headless failed - try headed mode (needs a display/desktop session)
-        print("\n  Headless failed. Trying headed mode...")
-        print("  A browser window will open. Solve any captcha, then close the window.")
+        # Headless failed or got too few pages - try headed mode
+        if not result or len(result) < 3:
+            print("\n  Headless insufficient (need 3+ pages). Trying headed mode...")
+        else:
+            print("\n  Headless failed. Trying headed mode...")
+        print("  A browser window will open. Solve any captcha, then it auto-closes.")
+
         result = asyncio.run(self._scrape_all_async(headless=False))
+        if result and len(result) >= 3:
+            return result
+
         if result:
+            print(f"  WARNING: Only got {len(result)} pages. Data may be incomplete.")
             return result
 
         print("  ERROR: Both headless and headed mode failed.")
