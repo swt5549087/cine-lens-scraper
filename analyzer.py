@@ -124,7 +124,14 @@ def compute_credibility(scrape_date: str) -> list[dict]:
         else:
             reasons.append("仅出现在后2页")
 
-        level = "high" if score >= 60 else ("medium" if score >= 40 else "low")
+        # 7. Cross-page boosted by B&H algorithm (-15 penalty)
+        appearances = l.get("appearance_count", 1)
+        if appearances > 1:
+            score -= 15
+            pages = l.get("appearance_pages", [])
+            reasons.append(f"B&H跨页助推({appearances}次,页{','.join(map(str,pages))})")
+
+        level = "high" if score >= 50 else ("medium" if score >= 35 else "low")
 
         results.append({
             "rank": l["rank"],
@@ -138,6 +145,7 @@ def compute_credibility(scrape_date: str) -> list[dict]:
             "is_top_seller": l.get("is_top_seller", False),
             "reviews_count": reviews,
             "history_days": st["history_days"] if st else 0,
+            "appearance_count": appearances,
         })
 
     return results

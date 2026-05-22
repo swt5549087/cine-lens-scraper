@@ -59,6 +59,8 @@ MIGRATIONS = [
     "ALTER TABLE daily_snapshots ADD COLUMN product_id INTEGER DEFAULT 0",
     "ALTER TABLE daily_snapshots ADD COLUMN estimated_year INTEGER DEFAULT 0",
     "ALTER TABLE daily_snapshots ADD COLUMN is_top_seller INTEGER DEFAULT 0",
+    "ALTER TABLE daily_snapshots ADD COLUMN appearance_count INTEGER DEFAULT 1",
+    "ALTER TABLE daily_snapshots ADD COLUMN appearance_pages TEXT DEFAULT ''",
 ]
 
 
@@ -88,8 +90,9 @@ def save_daily_snapshot(lenses: list[dict], scrape_date: str, scraped_at: str):
                     (scrape_date, rank, product_url, product_id, estimated_year,
                      name, brand, price, price_original,
                      mount, focal_range, max_aperture, sensor_coverage, lens_type,
-                     rating, reviews_count, in_stock, is_top_seller, image_url, scraped_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     rating, reviews_count, in_stock, is_top_seller,
+                     appearance_count, appearance_pages, image_url, scraped_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, (
                 scrape_date, lens["rank"], lens["url"],
                 lens.get("product_id", 0), lens.get("estimated_year", 0),
@@ -100,6 +103,8 @@ def save_daily_snapshot(lenses: list[dict], scrape_date: str, scraped_at: str):
                 lens.get("rating"), lens.get("reviews_count"),
                 1 if lens.get("in_stock") else 0,
                 1 if lens.get("is_top_seller") else 0,
+                lens.get("appearance_count", 1),
+                ",".join(map(str, lens.get("appearance_pages", []))),
                 lens.get("image_url"), scraped_at,
             ))
             inserted += 1

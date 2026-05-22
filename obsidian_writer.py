@@ -196,6 +196,17 @@ rocket_count: {{ analysis.age_data.rockets|length }}
 {% endfor %}
 {% endif %}
 
+{% set boosted = credibility|selectattr('appearance_count', 'gt', 1)|list %}
+{% if boosted|length > 0 %}
+### 📢 B&H 跨页助推产品 (同品出现在多个页面)
+| 排名 | 产品 | 品牌 | 出现次数 | 可信评分 |
+|------|------|------|----------|----------|
+{% for b in boosted[:10] %}| {{ b.rank }} | {{ b.name[:40] }} | {{ b.brand }} | {{ b.appearance_count }}次 | {{ b.score }}分 |
+{% endfor %}
+
+> 这些产品在多个页面重复出现，可能是B&H算法偏好或付费推广位，排名信号已打折(-15分)。
+{% endif %}
+
 {% if high|length > 0 %}
 ### ✅ 高可信 Top10
 | 排名 | 产品 | 品牌 | 评分 | 评论 | 历史天数 |

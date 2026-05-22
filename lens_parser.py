@@ -270,13 +270,14 @@ def parse_product_card(card_soup: BeautifulSoup, rank: int) -> dict:
 
 
 def parse_all_pages(pages_html: list[str], max_items: int = 100) -> list[dict]:
-    all_lenses = []
+    """Parse all pages, deduplicate by product_id, keep best rank.
+    Track cross-page appearances as a signal for B&H algorithmic boosting."""
+    raw_lenses = []
     rank = 0
 
-    for html in pages_html:
+    for page_idx, html in enumerate(pages_html, start=1):
         soup = BeautifulSoup(html, "html.parser")
         cards = soup.select('[data-selenium="miniProductPage"]')
-
         if not cards:
             cards = soup.select('[data-selenium="productGridItem"]')
 
@@ -286,11 +287,43 @@ def parse_all_pages(pages_html: list[str], max_items: int = 100) -> list[dict]:
             rank += 1
             lens = parse_product_card(card, rank)
             if lens["name"]:
-                all_lenses.append(lens)
+                lens["page"] = page_idx
+                raw_lenses.append(lens)
             else:
                 rank -= 1
 
-        if rank >= max_items:
-            break
+    # Deduplicate: same product_id (or same URL fallback) → keep best rank
+    seen = {}
+    duplicates_log = []
 
-    return all_lenses[:max_items]
+    for lens in raw_lenses:
+        key = lens["product_id"] if lens["product_id"] > 0 else lens["url"]
+        if not key:
+            key = lens["name"]  # last resort
+
+        if key in seen:
+            existing = seen[key]
+            existing["appearance_count"] += 1
+            if lens["page"] not in existing["appearance_pages"]:
+                existing["appearance_pages"].append(lens["page"])
+            # Keep the best (lowest) rank
+            if lens["rank"] < existing["rank"]:
+                existing["rank"] = lens["rank"]
+                existing["best_page"] = lens["page"]
+            duplicates_log.append(lens["name"])
+        else:
+            lens["appearance_count"] = 1
+            lens["appearance_pages"] = [lens["page"]]
+            lens["best_page"] = lens["page"]
+            seen[key] = lens
+
+    result = sorted(seen.values(), key=lambda x: x["rank"])
+    result = result[:max_items]
+
+    # Log duplicates if any
+    if duplicates_log:
+        print(f"  Parser: {len(duplicates_log)} cross-page duplicates, deduped to {len(result)} unique")
+        for name in list(set(duplicates_log))[:5]:
+            print(f"    ↳ {name[:60]}")
+
+    return result
