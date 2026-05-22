@@ -1,0 +1,10 @@
+# B&H Cine Lens Scraper
+
+venv/
+*.pyc
+__pycache__/
+logs/
+.bh_scraper_profile/
+config.yaml
+.cine_lens_history.db
+.DS_Store

@@ -1,0 +1,37 @@
+# B&H Cine Lens Scraper Configuration
+# Copy this to config.yaml and fill in your values
+
+base_url: "https://www.bhphotovideo.com/c/products/digital-cine-lenses/ci/25249/N/3609361252"
+sort_param: "BEST_SELLERS"
+max_items: 100
+items_per_page: 30
+
+browser:
+  headless: true
+  timeout: 30000
+  user_agent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+  viewport:
+    width: 1920
+    height: 1080
+
+scraping:
+  page_delay_min: 3
+  page_delay_max: 8
+  request_timeout: 30
+  max_retries: 3
+
+obsidian:
+  vault_path: "~/Downloads/数据记录/数据记录"
+  daily_dir: "CineLensDaily"
+  data_dir: "CineLensData"
+  report_dir: "CineLensReports"
+  template_dir: "Templates"
+
+database:
+  path: "~/.cine_lens_history.db"
+
+feishu:
+  app_id: ""
+  app_secret: ""
+  bitable_app_token: ""
+  sync_enabled: true
