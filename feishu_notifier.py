@@ -46,14 +46,19 @@ def _send_text(text: str):
         pass  # Don't crash if notification itself fails
 
 
-def notify_success(items: int, new_entries: int, insights: int, scrape_date: str):
+def notify_success(items: int, new_entries: int, insights: int, scrape_date: str,
+                   sanity_overall: str = "ok", sanity_warnings: int = 0):
+    status_icon = {"ok": "✅", "warning": "⚠️", "error": "🔴"}.get(sanity_overall, "✅")
     msg = (
-        f"B&H 镜头数据同步完成\\n"
+        f"{status_icon} B&H 镜头数据同步完成\\n"
         f"日期: {scrape_date}\\n"
         f"抓取: {items} 款镜头\\n"
         f"新品入榜: {new_entries} 款\\n"
-        f"PM洞察: {insights} 条"
+        f"PM洞察: {insights} 条\\n"
+        f"数据自检: {sanity_overall}"
     )
+    if sanity_warnings > 0:
+        msg += f" ({sanity_warnings}项需关注)"
     _send_text(msg)
 
 

@@ -58,6 +58,7 @@ CREATE INDEX IF NOT EXISTS idx_price_history_date ON price_history(scrape_date);
 MIGRATIONS = [
     "ALTER TABLE daily_snapshots ADD COLUMN product_id INTEGER DEFAULT 0",
     "ALTER TABLE daily_snapshots ADD COLUMN estimated_year INTEGER DEFAULT 0",
+    "ALTER TABLE daily_snapshots ADD COLUMN is_top_seller INTEGER DEFAULT 0",
 ]
 
 
@@ -87,8 +88,8 @@ def save_daily_snapshot(lenses: list[dict], scrape_date: str, scraped_at: str):
                     (scrape_date, rank, product_url, product_id, estimated_year,
                      name, brand, price, price_original,
                      mount, focal_range, max_aperture, sensor_coverage, lens_type,
-                     rating, reviews_count, in_stock, image_url, scraped_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     rating, reviews_count, in_stock, is_top_seller, image_url, scraped_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, (
                 scrape_date, lens["rank"], lens["url"],
                 lens.get("product_id", 0), lens.get("estimated_year", 0),
@@ -98,18 +99,20 @@ def save_daily_snapshot(lenses: list[dict], scrape_date: str, scraped_at: str):
                 lens.get("sensor_coverage"), lens.get("lens_type"),
                 lens.get("rating"), lens.get("reviews_count"),
                 1 if lens.get("in_stock") else 0,
+                1 if lens.get("is_top_seller") else 0,
                 lens.get("image_url"), scraped_at,
             ))
             inserted += 1
         except sqlite3.IntegrityError:
-            # Update metadata for existing row (e.g. product_id from URL)
+            # Update metadata for existing row (e.g. product_id from URL, is_top_seller)
             pid = lens.get("product_id", 0)
             ey = lens.get("estimated_year", 0)
-            if pid > 0:
+            ts = 1 if lens.get("is_top_seller") else 0
+            if pid > 0 or ts > 0:
                 conn.execute("""
-                    UPDATE daily_snapshots SET product_id=?, estimated_year=?
+                    UPDATE daily_snapshots SET product_id=?, estimated_year=?, is_top_seller=?
                     WHERE scrape_date=? AND product_url=?
-                """, (pid, ey, scrape_date, lens["url"]))
+                """, (pid, ey, ts, scrape_date, lens["url"]))
             skipped += 1
     conn.commit()
 
@@ -480,3 +483,109 @@ def get_price_history_for_product(product_url: str) -> list[dict]:
     """, (product_url,)).fetchall()
     conn.close()
     return [dict(r) for r in rows]
+
+
+# ── Sanity check & credibility queries ──
+
+def get_top_n_urls(scrape_date: str, n: int = 10) -> list[str]:
+    """Get product URLs of top-N ranked items for a given date."""
+    conn = get_db()
+    rows = conn.execute(
+        "SELECT product_url FROM daily_snapshots WHERE scrape_date = ? ORDER BY rank LIMIT ?",
+        (scrape_date, n)
+    ).fetchall()
+    conn.close()
+    return [r[0] for r in rows]
+
+
+def get_rank_shifts(scrape_date: str, prev_date: str, threshold: int = 30) -> list[dict]:
+    """Find products whose rank shifted >= threshold positions vs previous day."""
+    conn = get_db()
+    rows = conn.execute("""
+        SELECT t.name, t.rank as new_rank, p.rank as old_rank, t.product_url
+        FROM daily_snapshots t
+        JOIN daily_snapshots p ON t.product_url = p.product_url AND p.scrape_date = ?
+        WHERE t.scrape_date = ?
+          AND ABS(t.rank - p.rank) >= ?
+        ORDER BY ABS(t.rank - p.rank) DESC
+    """, (prev_date, scrape_date, threshold)).fetchall()
+    conn.close()
+    return [
+        {"name": r[0], "new_rank": r[1], "old_rank": r[2], "url": r[3]}
+        for r in rows
+    ]
+
+
+def get_price_anomalies(scrape_date: str, prev_date: str, pct_threshold: float = 30.0) -> list[dict]:
+    """Find products whose price changed >= threshold % vs previous day."""
+    conn = get_db()
+    rows = conn.execute("""
+        SELECT t.name, t.price as new_price, p.price as old_price, t.product_url
+        FROM daily_snapshots t
+        JOIN daily_snapshots p ON t.product_url = p.product_url AND p.scrape_date = ?
+        WHERE t.scrape_date = ?
+          AND t.price IS NOT NULL AND p.price IS NOT NULL AND p.price > 0
+          AND ABS((t.price - p.price) / p.price * 100) >= ?
+    """, (prev_date, scrape_date, pct_threshold)).fetchall()
+    conn.close()
+    return [
+        {"name": r[0], "new_price": r[1], "old_price": r[2],
+         "pct": round((r[1] - r[2]) / r[2] * 100, 1), "url": r[3]}
+        for r in rows
+    ]
+
+
+def get_brand_share(scrape_date: str) -> dict:
+    """Get the market share of the #1 brand as a percentage."""
+    conn = get_db()
+    row = conn.execute("""
+        SELECT brand, COUNT(*)*100.0/(SELECT COUNT(*) FROM daily_snapshots WHERE scrape_date=?)
+        FROM daily_snapshots WHERE scrape_date=?
+        GROUP BY brand ORDER BY COUNT(*) DESC LIMIT 1
+    """, (scrape_date, scrape_date)).fetchone()
+    conn.close()
+    if row:
+        return {"brand": row[0], "share": round(row[1], 1)}
+    return {"brand": "", "share": 0}
+
+
+def get_page_counts(scrape_date: str) -> list[int]:
+    """Count products per 'page' (rank buckets of ~30)."""
+    conn = get_db()
+    counts = []
+    for lo, hi in [(1, 30), (31, 60), (61, 90), (91, 200)]:
+        row = conn.execute(
+            "SELECT COUNT(*) FROM daily_snapshots WHERE scrape_date=? AND rank BETWEEN ? AND ?",
+            (scrape_date, lo, hi)
+        ).fetchone()
+        counts.append(row[0])
+    conn.close()
+    return counts
+
+
+def get_rank_stability(scrape_date: str, days: int = 7) -> list[dict]:
+    """For today's products, compute rank stability over the last N days."""
+    import datetime as dt
+    end = dt.date.fromisoformat(scrape_date)
+    start = end - dt.timedelta(days=days)
+    start_str = start.isoformat()
+
+    conn = get_db()
+    rows = conn.execute("""
+        SELECT ds.product_url, ds.name, ds.brand, ds.rank as today_rank,
+               AVG(h.rank) as avg_rank,
+               (SELECT COUNT(*) FROM daily_snapshots WHERE product_url=ds.product_url
+                AND scrape_date < ? AND scrape_date >= ?) as history_days
+        FROM daily_snapshots ds
+        LEFT JOIN daily_snapshots h ON ds.product_url = h.product_url
+            AND h.scrape_date < ? AND h.scrape_date >= ?
+        WHERE ds.scrape_date = ?
+        GROUP BY ds.product_url
+        ORDER BY ds.rank
+    """, (scrape_date, start_str, scrape_date, start_str, scrape_date)).fetchall()
+    conn.close()
+    return [
+        {"url": r[0], "name": r[1], "brand": r[2], "today_rank": r[3],
+         "avg_rank": round(r[4], 1) if r[4] else None, "history_days": r[5] or 0}
+        for r in rows
+    ]

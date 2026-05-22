@@ -17,6 +17,7 @@ from insights import generate_insights
 from product_tracker import update_product_notes
 from feishu_writer import sync_to_feishu
 from feishu_notifier import notify_success, notify_error
+from sanity_check import run_sanity_checks
 from config_loader import config, get_db_path
 
 
@@ -64,7 +65,7 @@ def main():
         sys.exit(1)
 
     # ── Step 4: Analyze ──
-    print("[4/7] Running trend analysis + PM insights...")
+    print("[4/8] Running trend analysis + PM insights...")
     try:
         analysis = analyze_today(today)
         analysis["all_lenses"] = lenses
@@ -74,23 +75,36 @@ def main():
         analysis = {"new_entries": [], "item_count": len(lenses)}
         insights = []
 
-    # ── Step 5: Obsidian ──
-    print("[5/7] Writing Obsidian daily note + JSON...")
+    # ── Step 5: Sanity check ──
+    print("[5/8] Running data sanity check...")
     try:
-        write_daily_note(lenses, analysis, insights, today)
+        credibility = analysis.get("credibility", [])
+        sanity_checks, sanity_overall = run_sanity_checks(today, credibility)
+        warn_count = sum(1 for c in sanity_checks if c["level"] in ("warning", "error"))
+        print(f"  Checks: {len(sanity_checks)} total, {warn_count} alerts")
+        if sanity_overall == "error":
+            notify_error("数据自检严重异常", f"{warn_count} 项检查未通过")
+    except Exception as e:
+        sanity_checks, sanity_overall = [], "ok"
+        print(f"  Sanity check failed: {e}")
+
+    # ── Step 6: Obsidian ──
+    print("[6/8] Writing Obsidian daily note + JSON...")
+    try:
+        write_daily_note(lenses, analysis, insights, sanity_checks, sanity_overall, today)
         write_json_data(lenses, today, scraped_at)
     except Exception as e:
         notify_error("Obsidian 写入", str(e))
 
-    # ── Step 6: Product tracker ──
-    print("[6/7] Updating product tracking notes...")
+    # ── Step 7: Product tracker ──
+    print("[7/8] Updating product tracking notes...")
     try:
         update_product_notes(today)
     except Exception as e:
         notify_error("产品追踪更新", str(e))
 
-    # ── Step 7: Feishu sync ──
-    print("[7/7] Syncing to Feishu Bitable...")
+    # ── Step 8: Feishu sync ──
+    print("[8/8] Syncing to Feishu Bitable...")
     if feishu_enabled:
         try:
             sync_to_feishu(today)
@@ -111,7 +125,8 @@ def main():
     # ── Success notification ──
     new_count = len(analysis.get("new_entries", []))
     insight_count = len(insights)
-    notify_success(len(lenses), new_count, insight_count, today)
+    sanity_warns = sum(1 for c in (sanity_checks or []) if c["level"] in ("warning", "error"))
+    notify_success(len(lenses), new_count, insight_count, today, sanity_overall, sanity_warns)
 
     print()
     print("=== Done ===")

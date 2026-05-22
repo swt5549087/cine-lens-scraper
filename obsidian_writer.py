@@ -174,6 +174,48 @@ rocket_count: {{ analysis.age_data.rockets|length }}
 {% endfor %}
 {% endif %}
 
+---
+
+## 🔬 排名可信度分析
+
+{% set high = credibility|selectattr('level', 'equalto', 'high')|list %}
+{% set mid = credibility|selectattr('level', 'equalto', 'medium')|list %}
+{% set low = credibility|selectattr('level', 'equalto', 'low')|list %}
+
+| 可信度 | 数量 | 占比 |
+|--------|------|------|
+| ✅ 高可信 (≥60分) | {{ high|length }} | {{ (high|length / credibility|length * 100)|round(0)|int }}% |
+| ⚠️ 中等 (40-59) | {{ mid|length }} | {{ (mid|length / credibility|length * 100)|round(0)|int }}% |
+| ❌ 可疑 (<40分) | {{ low|length }} | {{ (low|length / credibility|length * 100)|round(0)|int }}% |
+
+{% if low|length > 0 %}
+### ❌ 可疑产品清单
+| 排名 | 产品 | 品牌 | 评分 | 可疑原因 |
+|------|------|------|------|------|
+{% for c in low[:10] %}| {{ c.rank }} | {{ c.name[:40] }} | {{ c.brand }} | {{ c.score }} | {{ c.reasons|join(', ') }} |
+{% endfor %}
+{% endif %}
+
+{% if high|length > 0 %}
+### ✅ 高可信 Top10
+| 排名 | 产品 | 品牌 | 评分 | 评论 | 历史天数 |
+|------|------|------|------|------|------|
+{% for c in high[:10] %}| {{ c.rank }} | {{ c.name[:40] }} | {{ c.brand }} | {{ c.score }} | {{ c.reviews_count }} | {{ c.history_days }}天 |
+{% endfor %}
+{% endif %}
+
+---
+
+## 🩺 数据自检报告
+
+{% for check in sanity_checks %}
+| {{ check.name }} | {% if check.level == 'error' %}🔴{% elif check.level == 'warning' %}⚠️{% elif check.level == 'info' %}ℹ️{% else %}✅{% endif %} | {{ check.detail }} |
+{% endfor %}
+
+{% if sanity_overall != 'ok' %}
+> {% if sanity_overall == 'error' %}🔴 数据严重异常，建议人工复核{% else %}⚠️ 部分数据可疑，建议关注{% endif %}
+{% endif %}
+
 {% if analysis.new_entries %}
 ---
 
@@ -240,7 +282,9 @@ def ensure_dirs():
         os.makedirs(d, exist_ok=True)
 
 
-def write_daily_note(lenses: list[dict], analysis: dict, insights: list[dict], scrape_date: str):
+def write_daily_note(lenses: list[dict], analysis: dict, insights: list[dict],
+                      sanity_checks: list[dict] = None, sanity_overall: str = "ok",
+                      scrape_date: str = ""):
     ensure_dirs()
 
     top_brand = analysis["brand_distribution"][0] if analysis["brand_distribution"] else {"brand": "N/A", "count": 0}
@@ -252,10 +296,15 @@ def write_daily_note(lenses: list[dict], analysis: dict, insights: list[dict], s
     for b in analysis.get("price_bands", {}).values():
         b["pct"] = round(b["count"] / total_items * 100, 1)
 
+    credibility = analysis.get("credibility", [])
+
     md = DAILY_TEMPLATE.render(
         lenses=lenses,
         analysis=analysis,
         insights=insights,
+        credibility=credibility,
+        sanity_checks=sanity_checks or [],
+        sanity_overall=sanity_overall,
         top_brand=top_brand,
         data_rel_path=data_rel_path,
     )
